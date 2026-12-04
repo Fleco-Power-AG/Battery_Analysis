@@ -330,6 +330,7 @@ def build_output_table(
 # ohnehin nicht drin und werden hier automatisch uebersprungen.
 MODUL_REIHENFOLGE = [
     "Eigenverbrauchsoptimierung",
+    "Bezugskostenoptimierung",
     "Einspeiseoptimierung",
     "Arbitrage der Batterie",
     "SRL (Post-hoc-Mehrertrag)",
@@ -372,6 +373,7 @@ def build_module_summary_table(module: dict, spalten_label: str = "CHF_pro_Jahr"
 # battery_optimization.allocate_modules()).
 EINNAHMEN_LABELS = {
     "Eigenverbrauchsoptimierung": "Eigenverbrauchsoptimierung",
+    "Bezugskostenoptimierung": "Bezugskostenoptimierung",
     "Einspeiseoptimierung": "Einspeiseoptimierung",
     "Peak-Shaving": "Peak-Shaving",
     "Arbitrage der Batterie": "Arbitrage",
@@ -704,9 +706,8 @@ def _build_quarterly_avg_profile_generic(idx: pd.DatetimeIndex, werte: np.ndarra
     # zugeordnet, ohne dass ein Fehler auftritt.
     if len(werte) != len(idx):
         print(
-            f"  WARNUNG (Quartalsprofil{tag}): Laengen-Mismatch -- "
-            f"idx={len(idx)}, werte={len(werte)}. Werte koennten falsch "
-            f"zugeordnet sein."
+            f"  WARNING (quarterly profile{tag}): length mismatch -- "
+            f"idx={len(idx)}, values={len(werte)}. Values may be assigned incorrectly."
         )
 
     quartal = idx.quarter
@@ -752,14 +753,14 @@ def _build_quarterly_avg_profile_generic(idx: pd.DatetimeIndex, werte: np.ndarra
         n_nan = int(pivot[col].isna().sum())
         if n_nan > 0:
             print(
-                f"  WARNUNG (Quartalsprofil{tag}): Spalte {col} hat "
-                f"{n_nan} von {len(pivot)} NaN-Werten"
-                + (" (KOMPLETT NaN -> Linie im PDF unsichtbar!)" if n_nan == len(pivot) else "") + "."
+                f"  WARNING (quarterly profile{tag}): column {col} has "
+                f"{n_nan} of {len(pivot)} NaN values"
+                + (" (ALL NaN -> line invisible in the PDF!)" if n_nan == len(pivot) else "") + "."
             )
     if idx.duplicated().any():
         print(
-            f"  WARNUNG (Quartalsprofil{tag}): idx enthaelt "
-            f"{int(idx.duplicated().sum())} doppelte Zeitstempel."
+            f"  WARNING (quarterly profile{tag}): idx contains "
+            f"{int(idx.duplicated().sum())} duplicate timestamps."
         )
 
     return pivot
@@ -1448,7 +1449,8 @@ def _prose_box(ax, fig_w, fig_h, x_in, top_in, width_in, text, fontsize=9.8,
 # gesetztem Namen zeichnen kann (statt eines einzigen durchlaufenden
 # Fliesstext-Absatzes wie zuvor).
 _MODUL_GLOSSAR = [
-    ("Eigenverbrauchsoptimierung", "Batterie deckt Last statt Netzbezug."),
+    ("Eigenverbrauchsoptimierung", "PV-Überschuss wird gespeichert und später selbst verbraucht (PV → Batterie → Last)."),
+    ("Bezugskostenoptimierung", "Batterie lädt günstig aus dem Netz und deckt die Last zu teuren Zeiten (Netz → Batterie → Last)."),
     # NEU (Beat, 18.9.2026: "schaffst du die Einspeiseoptimierung-Beschreibung
     # zu kuerzen, sodass sie auf eine Zeile passt?"): urspruengliche, laengere
     # Formulierung wickelte sich in der PDF auf zwei Zeilen -- gleiche Aussage
@@ -1786,6 +1788,18 @@ def _ruecklieferung_kurz(params: dict, schema_key: str, fixtarif_key: str, floor
     return schema_anzeige
 
 
+def _investition_anzeige(params: dict) -> str:
+    fix = params.get("investitionskosten_fix")
+    if isinstance(fix, (int, float)) and fix > 1e-9:
+        return f"{_fmt_param(float(fix), 'CHF', 0)} (fixer Betrag)"
+    kap, kwh = params.get("kapazitaet"), params.get("invest_kosten_kwh")
+    try:
+        return (f"{_fmt_param(float(kap) * float(kwh), 'CHF', 0)} (Annahme: {_fmt_param(kap, 'kWh', 0)} x "
+                f"{_fmt_param(kwh, 'CHF/kWh', 0)})")
+    except (TypeError, ValueError):
+        return "--"
+
+
 def build_input_summary_rows(
     params: dict,
     zeitreihen: pd.DataFrame,
@@ -2002,6 +2016,9 @@ def build_input_summary_rows(
             f"{_fmt_param(params.get('max_einspeisung_batterie'), 'kW')} / "
             f"{_fmt_param(params.get('max_bezug_batterie'), 'kW')}"
         )},
+        # NEU (Beat, 10.11.2026): Investition mit Quelle -- "Netto Kosten" (fixer Betrag) oder
+        # Kapazität x CHF/kWh. Der Kundenbericht liest diese Zeile (statt die Investition zurückzurechnen).
+        {"label": "Investition", "value": _investition_anzeige(params)},
     ]
 
     rows += [
@@ -2049,6 +2066,7 @@ _ERTRAG_COLORS = {
     "SRL": "#0072B2",
     "Peak-Shaving": "#E69F00",
     "Eigenverbrauchsoptimierung": "#CC79A7",
+    "Bezugskostenoptimierung": "#8E5B9A",
     "Einspeiseoptimierung": "#D55E00",
     "Netzentgelt Speicher": "#56B4E9",
 }
@@ -2121,7 +2139,12 @@ def build_cumulative_ertrag_table(
             "Arbitrage": anteile["ertrag_arbitrage"].values,
             "SRL": anteile["ertrag_srl"].values,
             "Peak-Shaving": peak_shaving_ertrag,
-            "Eigenverbrauchsoptimierung": anteile["ertrag_eigenverbrauch"].values,
+            "Eigenverbrauchsoptimierung": (anteile["ertrag_eigenverbrauch_pv"].values
+                                           if "ertrag_eigenverbrauch_pv" in anteile else
+                                           anteile["ertrag_eigenverbrauch"].values),
+            "Bezugskostenoptimierung": (anteile["ertrag_eigenverbrauch_grid"].values
+                                        if "ertrag_eigenverbrauch_grid" in anteile else
+                                        np.zeros(len(anteile))),
             "Einspeiseoptimierung": anteile["ertrag_einspeiseoptimierung"].values,
         },
         index=idx,

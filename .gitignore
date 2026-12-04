@@ -6,6 +6,7 @@
 # ============================================================================
 
 # Kundenprojekte (Platzhalter "01 *" vermeidet den Umlaut im Ordnernamen)
+/00 Archiv/
 /01 */*
 !/01 */.gitkeep
 

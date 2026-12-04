@@ -50,8 +50,10 @@ def _zeilen(ws) -> dict[str, int]:
         z = {}
         for r in range(1, (ws.max_row or 1) + 1):
             v = ws.cell(row=r, column=1).value
-            if v is not None and _norm(v) not in z:
-                z[_norm(v)] = r
+            if v is not None:
+                key = _norm(LABELS_EN.get(_norm(v), v))     # English labels -> German key
+                if key not in z:
+                    z[key] = r
         _CACHE[key] = z
     return _CACHE[key]
 
@@ -79,3 +81,148 @@ def zelle(ws, adresse: str) -> str:
 
 def cache_leeren():
     _CACHE.clear()
+
+
+# =============================================================================
+# English templates (since 12/2026)
+# =============================================================================
+# The input templates are in English. Internally the code keeps working with the
+# German labels/values (also for older projects). normalise_workbook() translates an
+# English workbook to the German canonical form right after loading (input_prep.main),
+# zelle() understands both languages directly (e.g. for battery_sizing).
+
+SHEETS_EN = {"parameters": "Parameter", "time_series": "Zeitreihen", "lists": "Hilfen_Listen"}
+
+LABELS_EN = {
+    "parameter": "Parameter",
+    "analysis period start": "Beginn Analysezeitraum",
+    "analysis period end": "Ende Analysezeitraum",
+    "energy tariff": "Energie-Tarif",
+    "tariff scheme": "Tarifschema",
+    "grid demand charge": "Netznutzung Leistung",
+    "ht days": "Tage HT",
+    "ht start time": "Startzeit HT",
+    "ht end time": "Endzeit HT",
+    "spot_discount_feed_in": "Spot_Abschlag_Lieferung",
+    "spot_markup_purchase": "Spot_Aufschlag_Bezug",
+    "grid usage & levies": "Netznutzung & Abgaben",
+    "grid + levies ht": "Netz + Abgaben HT",
+    "grid + levies nt": "Netz + Abgaben NT",
+    "storage grid fee": "Netzentgelt Speicher",
+    "refund tariff ht": "Rückerstattungstarif HT",
+    "refund tariff nt": "Rückerstattungstarif NT",
+    "feed_in_pv": "Rücklieferung_PV",
+    "go": "HKN",
+    "fixed_tariff": "Fixtarif",
+    "feed_in_battery": "Rücklieferung_Batterie",
+    "dc power": "DC Leistung",
+    "production input": "Produktions-Input",
+    "curtailment at negative prices": "Abschaltung bei Negativpreisen",
+    "battery": "Batterie",
+    "capacity": "Kapazität",
+    "power": "Leistung",
+    "transformer efficiency": "Wirkungsgrad Transformator",
+    "charging efficiency": "Ladewirkungsgard",
+    "discharging efficiency": "Entladewirkungsgard",
+    "investment cost per kwh": "Investitionskosten pro kWh",
+    "maintenance cost": "Unterhaltkosten",
+    "lifetime": "Lebenszeit",
+    "full cycles lifetime": "Vollzyklen Lebensdauer",
+    "throughput limit/year": "Durchsatzbegrenzung/jahr",
+    "soc upper limit": "Ladegrenze SOC",
+    "soc lower limit": "Entladegrenze SOC",
+    "net cost": "Netto Kosten",
+    "grid": "Netz",
+    "max grid export": "Maximale Einspeisung",
+    "max grid import": "Maximaler Bezug",
+    "max grid export battery": "Maximale Einspeisung Batterie",
+    "max grid import battery": "Maximaler Bezug Batterie",
+    "srl capacity": "SRL-Leistung",
+    "srl capacity prices": "SRL-Leistung-Preise",
+    "srl energy": "SRL-Energie",
+    "srl customer factor": "SRL-Kundenfaktor",
+    "load": "Last",
+    "load profile": "Lastgang",
+    "pv site": "PV-Standort",
+    "site postcode": "PLZ Standort",
+    "system losses": "Systemverluste",
+    "inverter ac power": "Wechselrichter AC-Leistung",
+}
+for _i in range(1, 5):
+    LABELS_EN[f"array {_i} – power"] = f"Fläche {_i} – Leistung"
+    LABELS_EN[f"array {_i} – tilt"] = f"Fläche {_i} – Neigung"
+    LABELS_EN[f"array {_i} – azimuth"] = f"Fläche {_i} – Ausrichtung"
+
+# Dropdown values (column C of the parameter sheet), English -> German
+VALUES_EN = {
+    "yes": "Ja", "no": "Nein",
+    "none": "keine", "refund": "Rückerstattung", "exempt": "befreit",
+    "customer": "Kunde", "market": "Markt",
+    "fixed_tariff": "Fixtarif",
+    "time_series": "Zeitreihen",
+    "measured_profile": "Profil_Zeitreihe", "standard_profile": "normiert", "site_profile": "Standortprofil",
+    "yes_residual": "Ja_Residual", "yes_optimized": "Ja_optimiert",
+}
+
+# Column headers of the time series sheet (row 1), English -> German
+HEADERS_EN = {
+    "time": "Zeit", "swissix [chf/kwh]": "SwissIX[CHF/kWh]", "feed-in tariff [chf/kwh]": "Rückliefertarif [CHF/kWh]",
+    "purchase tariff [chf/kwh]": "Bezugstarif  [CHF/kWh]", "ch_pv_normalised_1kwp [kw]": "CH_PV_normiert_1kWp [kW]",
+    "pv_profile": "PV_Profil", "srl_neg_price [chf/kwh]": "SRL_NEG_PREIS[CHF/kWh]",
+    "srl_pos_price [chf/kwh]": "SRL_POS_PREIS[CHF/kWh]", "load [kwh]": "Last [kWh]", "helper column": "Hilfsspalte",
+}
+
+
+def label_de(txt):
+    """English label -> German label (German labels are returned unchanged)."""
+    return LABELS_EN.get(_norm(txt), txt)
+
+
+def blatt(wb, name: str):
+    """Sheet by German name, also if the workbook uses the English sheet names."""
+    if name in wb.sheetnames:
+        return wb[name]
+    for en, de in SHEETS_EN.items():
+        if de == name:
+            for s in wb.sheetnames:
+                if s.strip().lower() == en:
+                    return wb[s]
+    raise KeyError(name)
+
+
+def normalise_workbook(wb) -> bool:
+    """Translates an English input workbook in place to the German canonical form
+    (sheet names, labels in column A, dropdown values in column C, time series headers,
+    SRL forecast headers). Returns True if anything was translated."""
+    geaendert = False
+    for s in list(wb.sheetnames):
+        de = SHEETS_EN.get(s.strip().lower())
+        if de and de not in wb.sheetnames:
+            wb[s].title = de
+            geaendert = True
+    if "Parameter" in wb.sheetnames:
+        ws = wb["Parameter"]
+        for r in range(1, (ws.max_row or 1) + 1):
+            a = ws.cell(row=r, column=1)
+            if isinstance(a.value, str) and _norm(a.value) in LABELS_EN:
+                neu = LABELS_EN[_norm(a.value)]
+                geaendert |= neu != a.value
+                a.value = neu
+            c = ws.cell(row=r, column=3)
+            if isinstance(c.value, str) and c.value.strip().lower() in VALUES_EN:
+                c.value = VALUES_EN[c.value.strip().lower()]
+                geaendert = True
+    if "Zeitreihen" in wb.sheetnames:
+        ws = wb["Zeitreihen"]
+        for col in range(1, 16):
+            h = ws.cell(row=1, column=col)
+            if isinstance(h.value, str) and _norm(h.value) in HEADERS_EN:
+                h.value = HEADERS_EN[_norm(h.value)]
+    if "Hilfen_Listen" in wb.sheetnames:
+        ws = wb["Hilfen_Listen"]
+        for r in (3, 18):
+            h = ws.cell(row=r, column=10)
+            if isinstance(h.value, str) and "market" in h.value.lower():
+                h.value = "Forecast_Markt"
+    cache_leeren()
+    return geaendert

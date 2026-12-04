@@ -1,15 +1,18 @@
 {
-  "kunde": {
-    "firma": "Firma/Auftraggeber",
-    "kontaktperson": "Vorname Name",
-    "adresse": ["Strasse Nr.", "PLZ Ort"]
+  "customer": {
+    "company": "Company/Client",
+    "contact_person": "First Last",
+    "address": ["Street No.", "Postcode City"]
   },
-  "projekt": {
-    "bezeichnung": "Projektname",
-    "standort": "Strasse Nr., PLZ Ort"
+  "project": {
+    "name": "Project name",
+    "site": "Street No., Postcode City"
   },
-  "bericht_datum": "TT.MM.JJJJ",
-  "kontakt": {
-    "name": "Beat Faas"
+  "report_date": "DD.MM.YYYY",
+  "contact": {
+    "name": "Beat Faas",
+    "function": "",
+    "phone": "+41 52 209 04 04",
+    "email": "info@flecopower.ch"
   }
 }

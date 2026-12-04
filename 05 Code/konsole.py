@@ -23,7 +23,7 @@ VOLL = os.environ.get("BATTERIE_KONSOLE", "kompakt").strip().lower() == "voll"
 _ZEILE_OFFEN = False   # steht der Cursor nach "[n/x] Text ..." noch in derselben Zeile?
 
 # Zeilen mit diesen Wörtern erscheinen auch im kompakten Modus in der Konsole
-WICHTIG = ("WARNUNG", "FEHLER", "ERROR", "Error", "Traceback", "ACHTUNG")
+WICHTIG = ("WARNING", "WARNUNG", "FEHLER", "ERROR", "Error", "Traceback", "ACHTUNG", "ATTENTION")
 
 
 class _Filter(io.TextIOBase):
@@ -82,7 +82,7 @@ def dauer(sekunden: float) -> str:
 
 @contextlib.contextmanager
 def schritt(nr: int, gesamt: int, text: str, logpfad: str | None = None):
-    """'[1/4] Text ... fertig (12 s)' -- Details während des Schritts ins Log."""
+    """'[1/4] Text ... done (12 s)' -- Details während des Schritts ins Log."""
     global _ZEILE_OFFEN
     t0 = time.time()
     print(f"  [{nr}/{gesamt}] {text} ...", end="", flush=True)
@@ -91,12 +91,12 @@ def schritt(nr: int, gesamt: int, text: str, logpfad: str | None = None):
         with leise(logpfad):
             yield
     except Exception:
-        print(f" FEHLER nach {dauer(time.time() - t0)}", flush=True)
+        print(f" ERROR after {dauer(time.time() - t0)}", flush=True)
         _ZEILE_OFFEN = False
         raise
     prefix = " " if _ZEILE_OFFEN else "        "
     _ZEILE_OFFEN = False
-    print(f"{prefix}fertig ({dauer(time.time() - t0)})", flush=True)
+    print(f"{prefix}done ({dauer(time.time() - t0)})", flush=True)
 
 
 def zahl(x: float, dez: int = 0) -> str:

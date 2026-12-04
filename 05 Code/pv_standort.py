@@ -96,7 +96,7 @@ def _cache(cache_dir: str, name: str, url_fn, max_alter_h: float | None) -> byte
         raw = _get(url_fn())
     except Exception as exc:
         if os.path.isfile(pfad):
-            print(f"  WARNUNG: {name} konnte nicht aktualisiert werden ({exc}), verwende Cache.")
+            print(f"  WARNING: {name} could not be updated ({exc}), using cache.")
             with open(pfad, "rb") as f:
                 return f.read()
         raise
@@ -302,8 +302,8 @@ def pv_leistung_kw(mess: pd.DataFrame, lat: float, lon: float, flaechen: list[Fl
     Rechnet mit pvlib, sonst mit der vereinfachten numpy-Variante."""
     if pvlib_verfuegbar():
         return pv_leistung_kw_pvlib(mess, lat, lon, flaechen, verluste, ac_max_kw, hoehe_m)
-    print("  WARNUNG: pvlib nicht installiert -> vereinfachte Berechnung (Hay-Davies statt Perez). "
-          "Installation: conda install -c conda-forge pvlib")
+    print("  WARNING: pvlib not installed -> simplified calculation (Hay-Davies instead of Perez). "
+          "Install with: conda install -c conda-forge pvlib")
     return pv_leistung_kw_numpy(mess, lat, lon, flaechen, verluste, ac_max_kw)
 
 

@@ -1311,10 +1311,9 @@ def solve(om, solver: str = SOLVER, logfile: str | None = None,
             om.solve(solver=solver, **solve_kwargs)
         except TypeError:
             print(
-                "WARNUNG: Konnte tee/logfile nicht an om.solve() uebergeben "
-                "(oemof.solph-Versionsunterschied) -- loese ohne Solver-Log. "
-                "Bitte diese Warnung mitschicken, falls der Solve danach "
-                "fehlschlaegt."
+                "WARNING: could not pass tee/logfile to om.solve() "
+                "(oemof.solph version difference) -- solving without solver log. "
+                "Please include this warning if the solve fails afterwards."
             )
             om.solve(solver=solver)
 
@@ -1679,8 +1678,12 @@ def allocate_modules(ts: pd.DataFrame, zeitreihen: pd.DataFrame, params: dict,
 
     ertrag_eigenverbrauch = ertrag_eigenverbrauch_pv + ertrag_eigenverbrauch_grid
 
+    # NEU (Beat, 10.11.2026): Eigenverbrauch nach Herkunft getrennt ausweisen
+    #   Eigenverbrauchsoptimierung = PV -> Batterie -> Last (Solarstrom ersetzt Netzbezug)
+    #   Bezugskostenoptimierung    = Netz -> Batterie -> Last (günstig laden, teuren Bezug vermeiden)
     module = {
-        "Eigenverbrauchsoptimierung": float(np.sum(ertrag_eigenverbrauch)),
+        "Eigenverbrauchsoptimierung": float(np.sum(ertrag_eigenverbrauch_pv)),
+        "Bezugskostenoptimierung": float(np.sum(ertrag_eigenverbrauch_grid)),
         "Einspeiseoptimierung": float(np.sum(ertrag_einspeiseoptimierung)),
         "Arbitrage der Batterie": float(np.sum(ertrag_arbitrage)),
     }
@@ -1807,8 +1810,13 @@ def capital_costs(params: dict, wacc: float = 0.03, entladeenergie_kwh: float | 
     lebenszeit = params["lebenszeit"]
     annuitaet = capex * (wacc * (1 + wacc) ** lebenszeit) / ((1 + wacc) ** lebenszeit - 1)
     unterhalt = params["unterhalt_kosten"]  # Parameter!C26 ist bereits CHF/Jahr (nicht mehr CHF/kWh)
-    zins_jahr1 = capex * wacc
-    amortisation_jahr1 = annuitaet - zins_jahr1
+    # NEU (Beat, 10.11.2026): Amortisation LINEAR (Investition / Lebensdauer, wie die kalkulatorische
+    # Abschreibung), Kapitalzins = Annuität - Amortisation. Das entspricht genau dem DURCHSCHNITTLICHEN
+    # Zinsanteil des Annuitätendarlehens über die Lebensdauer ((n * Annuität - Investition) / n).
+    # Die Summe (= Annuität) und damit der Nettogewinn bleiben unverändert; früher wurde der Zins des
+    # ersten Jahres (Investition x Zins) ausgewiesen. Schlüsselnamen bleiben aus Kompatibilitätsgründen.
+    amortisation_jahr1 = capex / lebenszeit if lebenszeit else 0.0
+    zins_jahr1 = annuitaet - amortisation_jahr1
     degradation = (
         entladeenergie_kwh * DEGRADATIONSKOSTEN_CHF_PRO_KWH if entladeenergie_kwh is not None else 0.0
     )
@@ -2004,7 +2012,7 @@ def main(
 
     # NEU: laeuft jetzt IMMER, auch mit leerer `zusatzkosten_terme`-Liste
     # (vorher: nur `if zusatzkosten_terme:`) -- siehe Kommentar oben.
-    om.objective.expr = po.quicksum([om.objective.expr] + zusatzkosten_terme, linear=False)
+    om.objective.expr = po.quicksum([om.objective.expr] + zusatzkosten_terme)  # linear= ist seit Pyomo 6.6 wirkungslos
 
     # NEU (Beat: wiederholter, bisher nicht diagnostizierbarer "termination
     # condition: unknown"-Absturz): Solver-Log-Datei neben der Eingabedatei

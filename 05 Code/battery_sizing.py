@@ -605,13 +605,53 @@ def _kombination_rechnen(
     return zeile
 
 
+def standardpreis(c_rate: float) -> float:
+    """Standard-CHF/kWh für eine C-Rate aus INVEST_KOSTEN_KWH_JE_C_RATE (linear interpoliert,
+    ausserhalb der Tabelle konstant fortgesetzt)."""
+    cs = sorted(INVEST_KOSTEN_KWH_JE_C_RATE)
+    return float(np.interp(c_rate, cs, [INVEST_KOSTEN_KWH_JE_C_RATE[c] for c in cs]))
+
+
+def preise_aus_investition(investition: float, kapazitaet: float, leistung: float | None) -> dict:
+    """CHF/kWh je C-Rate, abgeleitet aus einer FIXEN Investition für die angegebene Batterie:
+    spezifischer Preis der angegebenen Batterie (Investition / Kapazität) bei ihrer C-Rate, die übrigen
+    C-Raten im Verhältnis der Standardstruktur (INVEST_KOSTEN_KWH_JE_C_RATE)."""
+    c0 = (leistung or 0) / kapazitaet if kapazitaet else 1.0
+    spez = investition / kapazitaet
+    faktor = spez / standardpreis(c0)
+    preise = {c: standardpreis(c) * faktor for c in C_RATEN}
+    print(f"  Kosten aus fixer Investition abgeleitet: {konsole.zahl(investition)} CHF / {konsole.zahl(kapazitaet)} kWh "
+          f"= {konsole.zahl(spez)} CHF/kWh bei {c0:.2f}C (Standard {konsole.zahl(standardpreis(c0))} CHF/kWh, "
+          f"Faktor {faktor:.2f})")
+    print("  Batteriekosten je C-Rate: " + ", ".join(f"{c:g}C = {konsole.zahl(v)} CHF/kWh" for c, v in preise.items()))
+    return preise
+
+
+def fixe_investition_im_input(input_path: str):
+    """(Investition, Kapazität, Leistung) aus dem Input, falls 'Netto Kosten' einen Betrag enthält, sonst None."""
+    import openpyxl
+    from parameter_layout import zelle, cache_leeren, blatt
+    wb = openpyxl.load_workbook(input_path, data_only=True, read_only=False)
+    ws = blatt(wb, "Parameter")       # "Parameter" oder englisch "Parameters"
+    cache_leeren()
+    wert = lambda adr: ws[zelle(ws, adr)].value
+    fix, kap, leist = wert("C41"), wert("C29"), wert("C30")
+    wb.close()
+    try:
+        fix = float(fix)
+    except (TypeError, ValueError):
+        return None
+    return (fix, float(kap or 0), float(leist or 0)) if fix > 1e-9 else None
+
+
 def _punkt_leise(logpfad, *args):
     """Ein Rasterpunkt mit kompakter Konsole: Details (Solver etc.) nur ins Log."""
     with konsole.leise(logpfad):
         return _kombination_rechnen(*args)
 
 
-def sweep(input_lp_path: str, solver: str, parallel_workers: int = 1, logpfad: str | None = None) -> pd.DataFrame:
+def sweep(input_lp_path: str, solver: str, parallel_workers: int = 1, logpfad: str | None = None,
+          kosten_aus_investition: bool = False) -> pd.DataFrame:
     """Fuehrt den kompletten Raster-Sweep durch: Parameter/Profile EINMAL
     ohne Solve einlesen (fuer die Raster-Bestimmung, siehe baue_raster()),
     dann pro Rasterpunkt (Kapazitaetsstufe x C-Rate) einen vollen Solve via
@@ -683,7 +723,12 @@ def sweep(input_lp_path: str, solver: str, parallel_workers: int = 1, logpfad: s
         # C41-Wert oben, mit Warnung). Wird unten pro Rasterpunkt weitergegeben,
         # statt eines einzigen, fuer alle C-Raten gleichen Preises.
         invest_kosten_kwh_je_c_rate = {}
+        if kosten_aus_investition and capex_original > 1e-9 and kapazitaet_original > 1e-9:
+            invest_kosten_kwh_je_c_rate = preise_aus_investition(
+                capex_original, kapazitaet_original, params_original.get("leistung"))
         for c in C_RATEN:
+            if c in invest_kosten_kwh_je_c_rate:
+                continue
             if c in INVEST_KOSTEN_KWH_JE_C_RATE:
                 invest_kosten_kwh_je_c_rate[c] = INVEST_KOSTEN_KWH_JE_C_RATE[c]
             else:
@@ -708,21 +753,21 @@ def sweep(input_lp_path: str, solver: str, parallel_workers: int = 1, logpfad: s
                 f"  Unterhaltkosten bleiben FIX bei {params_original['unterhalt_kosten']:,.0f} CHF/Jahr "
                 f"fuer alle Rasterpunkte (UNTERHALT_PROPORTIONAL_SKALIEREN=False)."
             )
-    print(f"  Raster: {len(kapazitaeten)} Kapazitäten ({konsole.zahl(min(kapazitaeten))} bis "
-          f"{konsole.zahl(max(kapazitaeten))} kWh) x C-Raten {', '.join(f'{c:g}C' for c in C_RATEN)}")
+    print(f"  Grid: {len(kapazitaeten)} capacities ({konsole.zahl(min(kapazitaeten))} to "
+          f"{konsole.zahl(max(kapazitaeten))} kWh) x C-rates {', '.join(f'{c:g}C' for c in C_RATEN)}")
 
     def _ergebnis_zeile_drucken(nr: int, gesamt: int, kap: float, c_rate: float, zeile: dict,
                                 t0: float | None = None) -> None:
         if zeile.get("fehler"):
-            ergebnis = f"FEHLER: {str(zeile['fehler'])[:80]}"
+            ergebnis = f"ERROR: {str(zeile['fehler'])[:80]}"
         else:
             kv = zeile.get("kapitalverzinsung_pct")
             kv_txt = f"{kv:5.1f} %" if kv is not None else "  n/a"
-            ergebnis = f"Verzinsung {kv_txt}, Gewinn {konsole.zahl(zeile['gewinn_verlust_chf_jahr']):>9} CHF/J."
+            ergebnis = f"return {kv_txt}, profit {konsole.zahl(zeile['gewinn_verlust_chf_jahr']):>9} CHF/yr"
         zeit = ""
         if t0 is not None:
             el = time.time() - t0
-            zeit = f"  | {konsole.dauer(el)}" + (f", Rest ~{konsole.dauer(el / nr * (gesamt - nr))}"
+            zeit = f"  | {konsole.dauer(el)}" + (f", remaining ~{konsole.dauer(el / nr * (gesamt - nr))}"
                                                  if nr < gesamt else "")
         print(f"  [{nr:>2}/{gesamt}] {konsole.zahl(kap):>6} kWh / {konsole.zahl(kap * c_rate):>6} kW "
               f"({c_rate:g}C): {ergebnis}{zeit}", flush=True)
@@ -748,8 +793,8 @@ def sweep(input_lp_path: str, solver: str, parallel_workers: int = 1, logpfad: s
             # erscheint.
             for i, (kap, c_rate) in enumerate(punkte, start=1):
                 if konsole.VOLL:
-                    print(f"[{i}/{gesamt}] Kapazitaet={kap:,.0f} kWh, C-Rate={c_rate} "
-                          f"(Leistung={c_rate * kap:,.0f} kW, "
+                    print(f"[{i}/{gesamt}] capacity={kap:,.0f} kWh, C-rate={c_rate} "
+                          f"(power={c_rate * kap:,.0f} kW, "
                           f"{invest_kosten_kwh_je_c_rate[c_rate]:,.0f} CHF/kWh) ...")
                 zeile = _punkt_leise(
                     logpfad, input_lp_path, kap, c_rate, solver, invest_kosten_kwh_je_c_rate[c_rate],
@@ -758,7 +803,7 @@ def sweep(input_lp_path: str, solver: str, parallel_workers: int = 1, logpfad: s
                 _ergebnis_zeile_drucken(i, gesamt, kap, c_rate, zeile, t0)
                 ergebnisse.append(zeile)
         else:
-            print(f"  Rechne mit {workers} parallelen Prozessen (Reihenfolge = Fertigstellung)")
+            print(f"  Running {workers} parallel processes (order = completion)")
             with concurrent.futures.ProcessPoolExecutor(max_workers=workers) as pool:
                 future_zu_punkt = {
                     pool.submit(
@@ -787,8 +832,8 @@ def sweep(input_lp_path: str, solver: str, parallel_workers: int = 1, logpfad: s
         return ergebnisse
 
     rasterpunkte = [(kap, c) for kap in kapazitaeten for c in C_RATEN]
-    print(f"\n  {len(rasterpunkte)} Rasterpunkte ({len(kapazitaeten)} Kapazitäten x {len(C_RATEN)} C-Raten), "
-          "je eine volle Jahresoptimierung:")
+    print(f"\n  {len(rasterpunkte)} grid points ({len(kapazitaeten)} capacities x {len(C_RATEN)} C-rates), "
+          "one full-year optimisation each:")
     zeilen = _punkte_rechnen(rasterpunkte)
 
     # NEU (Beat, 5.11.2026): automatische Erweiterung ausschliesslich nach der
@@ -813,17 +858,17 @@ def sweep(input_lp_path: str, solver: str, parallel_workers: int = 1, logpfad: s
                 richtung, neu = "unten", _rund_schoen(k_min / KAPAZITAETS_ERWEITERUNG_FAKTOR)
             else:
                 if abs(beste["kapazitaet_kwh"] - k_max) < 1e-6 or abs(beste["kapazitaet_kwh"] - k_min) < 1e-6:
-                    print(f"\n  HINWEIS: die beste Kapitalverzinsung ({beste['kapitalverzinsung_pct']:.1f} %) "
-                          f"liegt weiterhin am Rand des Rasters ({beste['kapazitaet_kwh']:,.0f} kWh). "
-                          "Erweiterungslimit erreicht.")
+                    print(f"\n  NOTE: the best return on capital ({beste['kapitalverzinsung_pct']:.1f} %) "
+                          f"is still at the edge of the grid ({beste['kapazitaet_kwh']:,.0f} kWh). "
+                          "Extension limit reached.")
                 break
             if neu in kapazitaeten or neu <= 0:
                 break
             runden[richtung] += 1
-            print(f"\n  HINWEIS: beste Kapitalverzinsung ({beste['kapitalverzinsung_pct']:.1f} %) liegt am "
-                  f"{'oberen' if richtung == 'oben' else 'unteren'} Rand ({konsole.zahl(beste['kapazitaet_kwh'])} kWh). "
-                  f"Erweiterung nach {richtung} {runden[richtung]}/{KAPAZITAETS_MAX_ERWEITERUNGEN}: "
-                  f"teste zusätzlich {konsole.zahl(neu)} kWh ...")
+            print(f"\n  NOTE: best return on capital ({beste['kapitalverzinsung_pct']:.1f} %) is at the "
+                  f"{'upper' if richtung == 'oben' else 'lower'} edge ({konsole.zahl(beste['kapazitaet_kwh'])} kWh). "
+                  f"Extension {'upwards' if richtung == 'oben' else 'downwards'} "
+                  f"{runden[richtung]}/{KAPAZITAETS_MAX_ERWEITERUNGEN}: also testing {konsole.zahl(neu)} kWh ...")
             kapazitaeten = sorted(set(kapazitaeten) | {neu})
             zeilen.extend(_punkte_rechnen([(neu, c) for c in C_RATEN]))
 
@@ -1031,12 +1076,12 @@ def pick_file_dialog() -> str:
     root.withdraw()
     root.attributes("-topmost", True)
     path = filedialog.askopenfilename(
-        title="Inputs.xlsx auswaehlen (fuer den Batteriegroessen-Sweep)",
-        filetypes=[("Excel-Dateien", "*.xlsx"), ("Alle Dateien", "*.*")],
+        title="Select Inputs.xlsx (for the battery sizing sweep)",
+        filetypes=[("Excel files", "*.xlsx"), ("All files", "*.*")],
     )
     root.destroy()
     if not path:
-        raise SystemExit("Keine Datei ausgewaehlt -- Abbruch.")
+        raise SystemExit("No file selected -- aborted.")
     return path
 
 
@@ -1064,12 +1109,17 @@ def main(argv=None):
             "--parallel 1 schaltet zurueck auf den alten, sequenziellen Ablauf."
         ),
     )
+    parser.add_argument(
+        "--investition", choices=["ohne-sweep", "ableiten"], default=None,
+        help="Verhalten bei fixer Investition (Netto Kosten): 'ohne-sweep' = Sweep überspringen, "
+             "'ableiten' = Kosten der Varianten aus der Investition ableiten. Ohne Angabe: Rückfrage.",
+    )
     args = parser.parse_args(argv)
 
     input_path = args.input_file or pick_file_dialog()
     input_path = os.path.abspath(input_path)
     if not os.path.isfile(input_path):
-        raise SystemExit(f"Datei nicht gefunden: {input_path}")
+        raise SystemExit(f"File not found: {input_path}")
 
     # Gleiche Konvention wie run_battery_analysis.py: der Sweep braucht einen
     # bereits vorhandenen "Output"-Unterordner neben der Inputs.xlsx (wird
@@ -1080,10 +1130,9 @@ def main(argv=None):
     output_dir = os.path.join(data_dir, "Output")
     if not os.path.isdir(output_dir):
         raise SystemExit(
-            f"Output-Ordner nicht gefunden: {output_dir}\n"
-            "Bitte den Ordner 'Output' manuell neben der Inputs.xlsx anlegen "
-            "und das Skript erneut starten (siehe run_battery_analysis.py, "
-            "gleiche Konvention)."
+            f"Output folder not found: {output_dir}\n"
+            "Please create the folder 'Output' next to the Inputs.xlsx "
+            "and start the script again."
         )
 
     input_lp_path = os.path.join(output_dir, output_create.derive_input_lp_filename(input_path))
@@ -1094,32 +1143,58 @@ def main(argv=None):
     log = konsole.log_neu(os.path.join(output_dir, f"konsole_sweep_{rest or 'input'}.log"),
                           f"Sizing-Sweep {input_path}")
     print("=" * 70)
-    print(f"Sizing-Sweep: {os.path.basename(input_path)}")
-    print(f"  Ordner: {data_dir}")
+    print(f"Sizing sweep: {os.path.basename(input_path)}")
+    print(f"  Folder: {data_dir}")
     if not konsole.VOLL:
-        print(f"  Details und Solver-Log: Output\\{os.path.basename(log)}")
+        print(f"  Details and solver log: Output\\{os.path.basename(log)}")
     print("=" * 70)
 
-    with konsole.schritt(1, 3, "Inputs aufbereiten", log):
+    kosten_aus_investition = False
+    fix = fixe_investition_im_input(input_path)
+    if fix:
+        inv, kap, leist = fix
+        print(f"\n  NOTE: The input contains a fixed investment (net cost = {konsole.zahl(inv)} CHF for "
+              f"{konsole.zahl(kap)} kWh / {konsole.zahl(leist)} kW).")
+        print("  This amount only applies to the given battery. For the other sizes in the sweep the")
+        print("  default prices per C-rate are not comparable.\n")
+        print("    [1] run without sweep (skip the sweep)")
+        print(f"    [2] run the sweep, derive the cost of all variants from the investment")
+        print(f"        ({konsole.zahl(inv / kap)} CHF/kWh at {leist / kap:.2f}C, other C-rates in proportion to "
+              f"the default prices {', '.join(f'{c:g}C={v:g}' for c, v in sorted(INVEST_KOSTEN_KWH_JE_C_RATE.items()))} CHF/kWh)")
+        wahl = {"ohne-sweep": "1", "ableiten": "2"}.get(args.investition)
+        while wahl not in ("1", "2"):
+            try:
+                wahl = input("  Selection [1/2]: ").strip()
+            except EOFError:
+                wahl = "2"
+                print("  (no input possible -> option 2)")
+        if wahl == "1":
+            print("\n  Sweep skipped (fixed investment). Customer report without the sizing chapter.")
+            raise SystemExit(3)
+        kosten_aus_investition = True
+        print()
+
+    with konsole.schritt(1, 3, "Preparing inputs", log):
         input_prep.main(
             input_path=input_path, output_path=input_lp_path, fetch_swissix=not args.kein_swissix_fetch,
         )
 
-    print("  [2/3] Raster-Sweep")
+    print("  [2/3] Grid sweep")
     t_sweep = time.time()
-    df = sweep(input_lp_path, args.solver, parallel_workers=args.parallel, logpfad=log)
-    print(f"        Sweep fertig ({konsole.dauer(time.time() - t_sweep)})")
+    df = sweep(input_lp_path, args.solver, parallel_workers=args.parallel, logpfad=log,
+               kosten_aus_investition=kosten_aus_investition)
+    print(f"        Sweep done ({konsole.dauer(time.time() - t_sweep)})")
 
-    with konsole.schritt(3, 3, "Sweep-Excel und Heatmap-PDF schreiben", log):
+    with konsole.schritt(3, 3, "Writing sweep Excel and heatmap PDF", log):
         speichere_ergebnis_excel(df, sweep_xlsx_path)
         baue_heatmap_pdf(df, sweep_pdf_path)
     print(f"  Heatmap: {os.path.basename(sweep_pdf_path)}")
 
     anzahl_fehler = int(df["fehler"].notna().sum())
     if anzahl_fehler:
-        print(f"\nHINWEIS: {anzahl_fehler} von {len(df)} Rasterpunkten sind fehlgeschlagen "
-              f"(siehe 'fehler'-Spalte im Sweep-Excel bzw. 'n/a'-Zellen im Heatmap-PDF).")
-    print("\nFertig.")
+        print(f"\nNOTE: {anzahl_fehler} of {len(df)} grid points failed "
+              f"(see column 'fehler' in the sweep Excel or 'n/a' cells in the heatmap PDF).")
+    print("\nDone.")
 
 
 if __name__ == "__main__":

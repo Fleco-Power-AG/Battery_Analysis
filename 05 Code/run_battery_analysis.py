@@ -68,32 +68,31 @@ def pick_file_dialog() -> str:
         from tkinter import filedialog
     except ImportError as exc:
         raise RuntimeError(
-            "Kein Pfad angegeben und der Datei-Dialog (tkinter) ist in dieser "
-            "Python-Installation nicht verfuegbar. Bitte den Pfad direkt als "
-            "Argument angeben:\n"
-            "  python run_battery_analysis.py <Pfad-zu-Inputs.xlsx>"
+            "No path given and the file dialog (tkinter) is not available in this "
+            "Python installation. Please pass the path as an argument:\n"
+            "  python run_battery_analysis.py <path-to-Inputs.xlsx>"
         ) from exc
 
     root = tk.Tk()
     root.withdraw()
     root.attributes("-topmost", True)
     path = filedialog.askopenfilename(
-        title="Inputs.xlsx auswaehlen",
-        filetypes=[("Excel-Dateien", "*.xlsx"), ("Alle Dateien", "*.*")],
+        title="Select Inputs.xlsx",
+        filetypes=[("Excel files", "*.xlsx"), ("All files", "*.*")],
     )
     root.destroy()
     if not path:
-        raise SystemExit("Keine Datei ausgewaehlt -- Abbruch.")
+        raise SystemExit("No file selected -- aborted.")
     return path
 
 
 def main(argv=None):
     parser = argparse.ArgumentParser(
-        description="Batterieanalyse: Input aufbereiten + oemof.solph-Optimierung."
+        description="Battery analysis: prepare inputs + oemof.solph optimisation."
     )
     parser.add_argument(
         "input_file", nargs="?", default=None,
-        help="Pfad zur Inputs.xlsx. Falls weggelassen: Datei-Auswahl-Dialog.",
+        help="Path to Inputs.xlsx. If omitted: file dialog.",
     )
     parser.add_argument(
         "--solver", default="cbc",
@@ -104,7 +103,7 @@ def main(argv=None):
     )
     parser.add_argument(
         "--kein-swissix-fetch", action="store_true",
-        help="ENTSO-E-Abfrage ueberspringen (z.B. ohne Internetzugang testen).",
+        help="Skip the ENTSO-E download (e.g. to test without internet access).",
     )
     args = parser.parse_args(argv)
 
@@ -112,7 +111,7 @@ def main(argv=None):
     input_path = os.path.abspath(input_path)
 
     if not os.path.isfile(input_path):
-        raise SystemExit(f"Datei nicht gefunden: {input_path}")
+        raise SystemExit(f"File not found: {input_path}")
 
     # Der PDF-Report landet im selben Ordner wie die vom Nutzer gewaehlte
     # Inputs.xlsx -- NICHT im Ordner, in dem dieser Code liegt.
@@ -131,13 +130,12 @@ def main(argv=None):
     output_dir = os.path.join(data_dir, "Output")
     if not os.path.isdir(output_dir):
         raise SystemExit(
-            f"Output-Ordner nicht gefunden: {output_dir}\n"
-            "input_lp-Datei, Ergebnis-Excel und Solver-Log werden nur in "
-            "einen bereits vorhandenen 'Output'-Unterordner (neben der "
-            "Inputs.xlsx) geschrieben -- dieser Ordner wird bewusst NICHT "
-            "automatisch angelegt. Bitte den Ordner 'Output' manuell in\n"
+            f"Output folder not found: {output_dir}\n"
+            "The input_lp file, result Excel and solver log are only written to an "
+            "existing 'Output' subfolder next to the Inputs.xlsx. Please create the "
+            "folder 'Output' in\n"
             f"  {data_dir}\n"
-            "erstellen und das Skript erneut starten."
+            "and start the script again."
         )
 
     # input_lp/Ergebnis/Bericht-Dateinamen alle vom Input-Dateinamen abgeleitet,
@@ -155,30 +153,30 @@ def main(argv=None):
         os.path.join(output_dir, f"konsole_{os.path.splitext(os.path.basename(input_path))[0]}.log"),
         f"Batterieanalyse {input_path}")
     print("=" * 70)
-    print(f"Batterieanalyse: {os.path.basename(input_path)}")
-    print(f"  Ordner: {data_dir}")
+    print(f"Battery analysis: {os.path.basename(input_path)}")
+    print(f"  Folder: {data_dir}")
     if not konsole.VOLL:
-        print(f"  Details und Solver-Log: Output\\{os.path.basename(log)}")
+        print(f"  Details and solver log: Output\\{os.path.basename(log)}")
     print("=" * 70)
 
-    with konsole.schritt(1, 4, "Inputs aufbereiten (Tarife, Preise, Profile)", log):
+    with konsole.schritt(1, 4, "Preparing inputs (tariffs, prices, profiles)", log):
         input_prep.main(
             input_path=input_path,
             output_path=input_lp_path,
             fetch_swissix=not args.kein_swissix_fetch,
         )
 
-    with konsole.schritt(2, 4, "Optimierung (oemof/CBC, 1 Jahr in 15-Min-Schritten)", log):
+    with konsole.schritt(2, 4, "Optimisation (oemof/CBC, 1 year in 15-min steps)", log):
         module, ts, anteile, zeitreihen, params, pv_profile, last_profile = battery_optimization.main(
             input_path=input_lp_path, solver=args.solver
         )
 
-    with konsole.schritt(3, 4, "Ergebnis-Excel schreiben", log):
+    with konsole.schritt(3, 4, "Writing result Excel", log):
         zeitreihen_tabelle, modul_tabelle = output_create.save_output_excel(
             result_path, module, ts, anteile, zeitreihen, params, pv_profile, last_profile,
         )
 
-    with konsole.schritt(4, 4, "PDF-Bericht erstellen", log):
+    with konsole.schritt(4, 4, "Creating PDF report", log):
         # Wert der PV-Abregelung bei Negativpreisen (ohne Batterie), rein analytisch -- siehe
         # output_create.compute_pv_abriegelung_wert_ohne_batterie(). Nicht Teil der Wirtschaftlichkeit.
         pv_vorhanden = float(params.get("dc_leistung") or 0.0) > 0.0
@@ -188,7 +186,7 @@ def main(argv=None):
                 pv_profile, last_profile, zeitreihen, dt_hours=battery_optimization.DT_HOURS
             )
             pv_abriegelung_analyse["ohne_batterie"] = ohne_batterie
-            print(f"  Wert der Abschaltung (ohne Batterie): {ohne_batterie['wert_abriegelung_chf']:,.0f} CHF")
+            print(f"  Value of PV curtailment (without battery): {ohne_batterie['wert_abriegelung_chf']:,.0f} CHF")
         # entladeenergie_kwh mitgeben, damit die Degradationskosten (schon in der LP-Zielfunktion)
         # auch im PDF-Report als eigene Ausgaben-Zeile erscheinen.
         entladeenergie_kwh = float(ts["dis"].sum() * battery_optimization.DT_HOURS)
@@ -200,11 +198,11 @@ def main(argv=None):
 
     try:
         total = sum(float(v) for v in module.values())
-        print(f"\n  Operativer Ertrag: {konsole.zahl(total)} CHF/Jahr")
+        print(f"\n  Operating revenue: {konsole.zahl(total)} CHF/year")
     except Exception:  # noqa: BLE001 -- reine Zusatzinfo
         pass
-    print(f"  Bericht:  {os.path.basename(pdf_path)}")
-    print(f"  Ergebnis: Output\\{os.path.basename(result_path)}")
+    print(f"  Report: {os.path.basename(pdf_path)}")
+    print(f"  Result: Output\\{os.path.basename(result_path)}")
     return module, ts, anteile, zeitreihen_tabelle, modul_tabelle
 
 

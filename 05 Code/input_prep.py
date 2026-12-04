@@ -62,7 +62,7 @@ from __future__ import annotations
 
 import calendar
 import datetime as dt
-from parameter_layout import zelle, zeile, cache_leeren
+from parameter_layout import zelle, zeile, cache_leeren, normalise_workbook
 import os
 import re
 import warnings
@@ -434,10 +434,10 @@ def resolve_swissix(
     try:
         csv_series = load_swissix_csv_chf_per_kwh(csv_path, index)
     except ValueError as exc:
-        print(f"  WARNUNG: SwissIX-Datei {csv_path} nicht nutzbar: {exc}")
+        print(f"  WARNING: SwissIX file {csv_path} not usable: {exc}")
         csv_series = None
     except Exception as exc:  # noqa: BLE001 -- z.B. FX-Kurs-Abruf fehlgeschlagen
-        print(f"  WARNUNG: SwissIX-Datei {csv_path} konnte nicht verarbeitet werden ({exc}).")
+        print(f"  WARNING: SwissIX file {csv_path} could not be processed ({exc}).")
         csv_series = None
 
     if csv_series is None:
@@ -1203,8 +1203,8 @@ def stammdaten_datei(input_path: str, dateiname: str, explicit_dir: str | None =
     if d is None:
         d = os.path.join(os.path.dirname(os.path.abspath(input_path)), STAMMDATEN_DIRNAME)
         print(
-            f"  WARNUNG: Ordner '{STAMMDATEN_DIRNAME}' nicht gefunden (weder ueber "
-            "BATTERIE_STAMMDATEN_DIR noch oberhalb der Inputs-Datei/des Codes)."
+            f"  WARNING: folder '{STAMMDATEN_DIRNAME}' not found (neither via "
+            "BATTERIE_STAMMDATEN_DIR nor above the inputs file or the code)."
         )
     return os.path.join(d, dateiname)
 
@@ -1428,7 +1428,7 @@ def pv_profil_hierarchie(ws_param, ws_zeit, n_rows, index, input_path):
     kwp_summe = sum(f.kwp for f in flaechen)
 
     def rueckfall(grund):
-        print(f"  WARNUNG PV-Standortprofil: {grund} -> Standardprofil × DC-Leistung.")
+        print(f"  WARNING PV site profile: {grund} -> standard profile × DC power.")
         ws_param[zelle(ws_param, "C26")] = "normiert"
         if kwp_summe and not _zahl(ws_param[zelle(ws_param, "C25")].value):
             ws_param[zelle(ws_param, "C25")] = kwp_summe
@@ -1482,6 +1482,10 @@ def main(
     wb_values = load_workbook(input_path, data_only=True)   # fuer gecachte Werte (G/H)
     wb = load_workbook(input_path, data_only=False)          # zum Beschreiben/Speichern
 
+    # English templates (since 12/2026): translate sheet names, labels and dropdown values
+    # to the German form used internally (old German files stay unchanged).
+    if normalise_workbook(wb) | normalise_workbook(wb_values):
+        print("  English template detected -> labels translated internally.")
     ws_param = wb["Parameter"]
     cache_leeren()
     ws_param_vals = wb_values["Parameter"]
